@@ -6,14 +6,14 @@
 <title>Scenic Screensaver</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:Roboto,system-ui,sans-serif}
-  video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 3s}
+  video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 2s}
   video.on{opacity:1}
   .box{position:fixed;text-shadow:0 2px 8px #000,0 0 2px #000;transition:transform 55s linear;opacity:.85}
   #clock{top:6vh;left:5vw;font-size:9vh;font-weight:300}
   #weather{bottom:7vh;left:5vw;display:flex;gap:3vw;font-size:2.6vh}
   #weather b{display:block;font-size:3.6vh;font-weight:400}
   #place{bottom:7vh;right:5vw;font-size:2.6vh;text-align:right}
-  #place small{display:block;font-size:1.6vh;opacity:.7}
+  #weather div{max-width:17vw}
 </style>
 </head>
 <body>
@@ -22,98 +22,112 @@
 <div class="box" id="weather">Loading weather…</div>
 <div class="box" id="place"></div>
 <script>
-// Real footage from Wikimedia Commons. Add scenes here: file name, place, months (1-12).
+// Real footage from Pexels (free license, no credit required).
+// place is left empty when the source doesn't say where it was filmed.
+var WINTER = [11,12,1,2,3], SUMMER = [4,5,6,7,8,9,10], P = "https://videos.pexels.com/video-files/";
 var SCENES = [
-  {file:"Snowfall.webm", place:"Washington State, USA", months:[11,12,1,2,3]},
-  {file:"Trains in Snow at Malakasa forest, December 2016..webm", place:"Malakasa Forest, Greece", months:[11,12,1,2,3]},
-  {file:"♥♥ Very Relaxing 3 Hour Video of SMALL Waterfall.webm", place:"Alsea Falls, Oregon", months:[1,2,3,4,5,9,10,11,12]},
-  {file:"Catawba River - Great Falls, Lancaster County, South Carolina -- 4K - Drone DJI Mavic Pro 2. Footage.webm", place:"Great Falls, South Carolina", months:[4,5,6,7,8,9,10]},
-  {file:"The wind plays with grasses by a stream in Nickel Plate Park.webm", place:"Nickel Plate Park, British Columbia", months:[5,6,7,8,9]},
-  {file:"Diving Vøringsfossen waterfall by drone.webm", place:"Vøringsfossen, Norway", months:[5,6,7,8,9]},
-  {file:"Vrabchanski waterfall video.webm", place:"Vrabchanski Waterfall, Bulgaria", months:[4,5,6,7,8]}
+  {src:P+"11145111/11145111-hd_2560_1440_30fps.mp4", place:"", months:WINTER},            // snowfall over a forest stream
+  {src:P+"29708703/12774957_2560_1440_60fps.mp4", place:"Rovaniemi, Finnish Lapland", months:WINTER},
+  {src:P+"6726932/6726932-uhd_2560_1440_30fps.mp4", place:"Idaho / Wyoming, USA", months:WINTER},
+  {src:P+"6603134/6603134-hd_1920_1080_25fps.mp4", place:"", months:WINTER},              // bonfire in the snow
+  {src:P+"36100374/15309448_2560_1440_30fps.mp4", place:"Drenthe, Netherlands", months:WINTER},
+  {src:P+"29708696/12774820_2560_1440_60fps.mp4", place:"Lapland", months:WINTER},
+  {src:P+"5174040/5174040-uhd_2560_1440_30fps.mp4", place:"", months:WINTER.concat(SUMMER)}, // rain on a mountain lake
+  {src:P+"29708695/12774833_2560_1440_60fps.mp4", place:"Lapland, Finland", months:WINTER},
+  {src:P+"4993759/4993759-uhd_2560_1440_30fps.mp4", place:"Dolomites, Italy", months:SUMMER},
+  {src:P+"8267210/8267210-hd_1920_1080_30fps.mp4", place:"", months:SUMMER},              // poppies and daisies
+  {src:P+"6394054/6394054-uhd_2732_1366_24fps.mp4", place:"Oregon, USA", months:SUMMER},
+  {src:P+"26825333/12014302_1920_1080_60fps.mp4", place:"Provence, France", months:SUMMER},
+  {src:P+"6573924/6573924-uhd_2560_1440_24fps.mp4", place:"", months:SUMMER}              // forest waterfall
 ];
 var LAT = 39.54, LON = -119.75; // Sparks, NV 89431
-var SCENE_MINUTES = 3;
+var SCENE_SECONDS = 60;         // roughly how long to stay on one scene
+var FADE = 2;
 
-var vids = document.querySelectorAll("video"), active = 0, index = -1, timer, fails = 0;
+var vids = document.querySelectorAll("video"), cur = null, wait = vids[0];
+var index = -1, sceneStart = 0, queued = null, retryTimer, fails = 0;
 
-function strip(html){var d=new DOMParser().parseFromString(html||"","text/html");return d.body.textContent.trim();}
-
-function lookup(scene){
-  var url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&prop=videoinfo" +
-    "&viprop=url|derivatives|extmetadata&titles=" + encodeURIComponent("File:" + scene.file);
-  return fetch(url).then(function(r){return r.json();}).then(function(j){
-    var info = Object.values(j.query.pages)[0].videoinfo[0];
-    // Pick the largest copy no taller than 1080p so the TV can keep up.
-    var list = (info.derivatives || []).filter(function(d){
-      return /webm/.test(d.type) && d.height && d.height <= 1080;
-    }).sort(function(a,b){return b.height - a.height;});
-    var meta = info.extmetadata || {};
-    return {src: list.length ? list[0].src : info.url,
-      credit: strip(meta.Artist && meta.Artist.value) + " · " +
-              strip(meta.LicenseShortName && meta.LicenseShortName.value) + " · Wikimedia Commons"};
-  });
-}
-
-function next(){
-  clearTimeout(timer);
+function nextScene(){
   var month = new Date().getMonth() + 1;
   var pool = SCENES.filter(function(s){return s.months.indexOf(month) > -1;});
-  index = (index + 1) % pool.length;
-  var scene = pool[index];
-  lookup(scene).then(function(res){
-    var v = vids[1 - active];
-    v.loop = true;
-    v.onloadedmetadata = function(){
-      if (v.duration > SCENE_MINUTES * 60) v.currentTime = Math.random() * (v.duration - SCENE_MINUTES * 60);
-    };
-    v.onplaying = function(){
-      v.onplaying = null; fails = 0;
-      v.classList.add("on"); vids[active].classList.remove("on");
-      var old = vids[active]; active = 1 - active;
-      setTimeout(function(){old.pause();}, 3500);
-      var p = document.getElementById("place");
-      p.textContent = scene.place;
-      var s = document.createElement("small"); s.textContent = res.credit; p.appendChild(s);
-      clearTimeout(timer); timer = setTimeout(next, SCENE_MINUTES * 60000);
-    };
-    v.onerror = retry;
-    v.src = res.src;
-    v.play().catch(function(){});
-    timer = setTimeout(retry, 30000); // skip a clip that never starts
-  }).catch(retry);
+  index = index < 0 ? Math.floor(Math.random() * pool.length) : (index + 1) % pool.length;
+  return pool[index];
 }
-function retry(){
-  clearTimeout(timer); fails++;
-  if (fails > 5) document.getElementById("place").textContent = "Video unavailable";
-  timer = setTimeout(next, fails > 5 ? 300000 : 2000);
+// Load the coming clip in the hidden player so the dissolve is smooth.
+function queue(scene){
+  clearTimeout(retryTimer);
+  queued = scene;
+  wait.src = scene.src; wait.load();
+  retryTimer = setTimeout(skip, 45000);
 }
+function skip(){
+  clearTimeout(retryTimer); fails++;
+  if (!cur && fails > 5) document.getElementById("place").textContent = "Video unavailable";
+  retryTimer = setTimeout(function(){queue(nextScene());}, fails > 5 ? 300000 : 2000);
+}
+function swap(){
+  var v = wait, old = cur, scene = queued;
+  queued = null;
+  v.currentTime = 0;
+  v.play().catch(function(){});
+  v.classList.add("on");
+  if (old) old.classList.remove("on");
+  cur = v; wait = v === vids[0] ? vids[1] : vids[0];
+  if (cur.scene !== scene || !old || old.scene !== scene) sceneStart = Date.now();
+  cur.scene = scene;
+  document.getElementById("place").textContent = scene.place;
+  setTimeout(function(){
+    if (old) old.pause();
+    var left = SCENE_SECONDS * 1000 - (Date.now() - sceneStart);
+    queue(left > cur.duration * 500 ? scene : nextScene());
+  }, FADE * 1000 + 300);
+}
+vids.forEach(function(v){
+  v.loop = true; v.preload = "auto"; // loop is the fallback if the next clip is slow to load
+  v.oncanplay = function(){
+    if (v !== wait || !queued) return;
+    clearTimeout(retryTimer); fails = 0; v.ready = true;
+    if (!cur) swap();
+  };
+  v.onloadstart = function(){v.ready = false;};
+  v.onerror = function(){if (v === wait) skip();};
+  v.ontimeupdate = function(){
+    if (v === cur && queued && wait.ready && v.duration - v.currentTime < FADE + .4) swap();
+  };
+});
 
 function tick(){
   document.getElementById("clock").textContent =
     new Date().toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit",timeZone:"America/Los_Angeles"});
 }
 
-var SKY = {0:"Clear",1:"Mostly clear",2:"Partly cloudy",3:"Cloudy",45:"Fog",48:"Freezing fog",
-  51:"Light drizzle",53:"Drizzle",55:"Heavy drizzle",56:"Freezing drizzle",57:"Freezing drizzle",
-  61:"Light rain",63:"Rain",65:"Heavy rain",66:"Freezing rain",67:"Freezing rain",
-  71:"Light snow",73:"Snow",75:"Heavy snow",77:"Snow grains",80:"Light showers",81:"Showers",
-  82:"Heavy showers",85:"Snow showers",86:"Heavy snow showers",95:"Thunderstorm",96:"Thunderstorm, hail",99:"Thunderstorm, hail"};
+// National Weather Service forecast (US government, public domain).
 var lastWeather = 0;
+function getJSON(u){return fetch(u).then(function(r){if(!r.ok) throw r.status; return r.json();});}
 function weather(){
-  fetch("https://api.open-meteo.com/v1/forecast?latitude="+LAT+"&longitude="+LON+
-    "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
-    "&temperature_unit=fahrenheit&timezone=America%2FLos_Angeles&forecast_days=3")
-  .then(function(r){return r.json();}).then(function(j){
-    var d = j.daily, box = document.getElementById("weather"), out = "";
-    d.time.forEach(function(t,i){
-      var name = i ? new Date(t+"T12:00:00").toLocaleDateString("en-US",{weekday:"short"}) : "Today";
-      out += "<div>"+name+"<b>"+Math.round(d.temperature_2m_max[i])+"° / "+Math.round(d.temperature_2m_min[i])+"°</b>" +
-        (SKY[d.weather_code[i]]||"")+" · "+(d.precipitation_probability_max[i]||0)+"%</div>";
+  getJSON("https://api.weather.gov/points/"+LAT+","+LON)
+  .then(function(j){return getJSON(j.properties.forecast);})
+  .then(function(j){
+    var days = {}, order = [];
+    j.properties.periods.forEach(function(p){
+      var d = p.startTime.slice(0,10);
+      if (!days[d]) {days[d] = {}; order.push(d);}
+      days[d][p.isDaytime ? "day" : "night"] = p;
     });
-    box.innerHTML = out + "<small style=\"align-self:flex-end;opacity:.6\">Open-Meteo.com</small>"; lastWeather = Date.now();
+    var box = document.getElementById("weather"); box.textContent = "";
+    order.slice(0,3).forEach(function(d,i){
+      var x = days[d], main = x.day || x.night, el = document.createElement("div"), b = document.createElement("b");
+      var name = i ? new Date(d+"T12:00:00").toLocaleDateString("en-US",{weekday:"short"}) : (x.day ? "Today" : "Tonight");
+      b.textContent = (x.day ? x.day.temperature+"°" : "") + (x.day && x.night ? " / " : "") + (x.night ? x.night.temperature+"°" : "");
+      var rain = main.probabilityOfPrecipitation && main.probabilityOfPrecipitation.value;
+      el.appendChild(document.createTextNode(name)); el.appendChild(b);
+      el.appendChild(document.createTextNode(main.shortForecast.split(" then ")[0] + (rain ? " · "+rain+"%" : "")));
+      box.appendChild(el);
+    });
+    lastWeather = Date.now();
   }).catch(function(){
     if (Date.now() - lastWeather > 3*3600000) document.getElementById("weather").textContent = "Weather unavailable";
+    setTimeout(weather, 5*60000);
   });
 }
 
@@ -128,7 +142,7 @@ function drift(){
 tick(); setInterval(tick, 1000);
 weather(); setInterval(weather, 30*60000);
 setTimeout(drift, 1000); setInterval(drift, 60000);
-next();
+queue(nextScene());
 </script>
 </body>
 </html>
