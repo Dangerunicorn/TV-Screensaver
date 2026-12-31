@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scenic Screensaver</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:Roboto,system-ui,sans-serif}
+  video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 3s}
+  video.on{opacity:1}
+  .box{position:fixed;text-shadow:0 2px 8px #000,0 0 2px #000;transition:transform 55s linear;opacity:.85}
+  #clock{top:6vh;left:5vw;font-size:9vh;font-weight:300}
+  #weather{bottom:7vh;left:5vw;display:flex;gap:3vw;font-size:2.6vh}
+  #weather b{display:block;font-size:3.6vh;font-weight:400}
+  #place{bottom:7vh;right:5vw;font-size:2.6vh;text-align:right}
+  #place small{display:block;font-size:1.6vh;opacity:.7}
+</style>
+</head>
+<body>
+<video muted playsinline></video><video muted playsinline></video>
+<div class="box" id="clock"></div>
+<div class="box" id="weather">Loading weather…</div>
+<div class="box" id="place"></div>
+<script>
+// Real footage from Wikimedia Commons. Add scenes here: file name, place, months (1-12).
+var SCENES = [
+  {file:"Snowfall.webm", place:"Washington State, USA", months:[11,12,1,2,3]},
+  {file:"Trains in Snow at Malakasa forest, December 2016..webm", place:"Malakasa Forest, Greece", months:[11,12,1,2,3]},
+  {file:"♥♥ Very Relaxing 3 Hour Video of SMALL Waterfall.webm", place:"Alsea Falls, Oregon", months:[1,2,3,4,5,9,10,11,12]},
+  {file:"Catawba River - Great Falls, Lancaster County, South Carolina -- 4K - Drone DJI Mavic Pro 2. Footage.webm", place:"Great Falls, South Carolina", months:[4,5,6,7,8,9,10]},
+  {file:"The wind plays with grasses by a stream in Nickel Plate Park.webm", place:"Nickel Plate Park, British Columbia", months:[5,6,7,8,9]},
+  {file:"Diving Vøringsfossen waterfall by drone.webm", place:"Vøringsfossen, Norway", months:[5,6,7,8,9]},
+  {file:"Vrabchanski waterfall video.webm", place:"Vrabchanski Waterfall, Bulgaria", months:[4,5,6,7,8]}
+];
+var LAT = 39.54, LON = -119.75; // Sparks, NV 89431
+var SCENE_MINUTES = 3;
+
+var vids = document.querySelectorAll("video"), active = 0, index = -1, timer, fails = 0;
+
+function strip(html){var d=new DOMParser().parseFromString(html||"","text/html");return d.body.textContent.trim();}
+
+function lookup(scene){
+  var url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&prop=videoinfo" +
+    "&viprop=url|derivatives|extmetadata&titles=" + encodeURIComponent("File:" + scene.file);
+  return fetch(url).then(function(r){return r.json();}).then(function(j){
+    var info = Object.values(j.query.pages)[0].videoinfo[0];
+    // Pick the largest copy no taller than 1080p so the TV can keep up.
+    var list = (info.derivatives || []).filter(function(d){
+      return /webm/.test(d.type) && d.height && d.height <= 1080;
+    }).sort(function(a,b){return b.height - a.height;});
+    var meta = info.extmetadata || {};
+    return {src: list.length ? list[0].src : info.url,
+      credit: strip(meta.Artist && meta.Artist.value) + " · " +
+              strip(meta.LicenseShortName && meta.LicenseShortName.value) + " · Wikimedia Commons"};
+  });
+}
+
+function next(){
+  clearTimeout(timer);
+  var month = new Date().getMonth() + 1;
+  var pool = SCENES.filter(function(s){return s.months.indexOf(month) > -1;});
+  index = (index + 1) % pool.length;
+  var scene = pool[index];
+  lookup(scene).then(function(res){
+    var v = vids[1 - active];
+    v.loop = true;
+    v.onloadedmetadata = function(){
+      if (v.duration > SCENE_MINUTES * 60) v.currentTime = Math.random() * (v.duration - SCENE_MINUTES * 60);
+    };
+    v.onplaying = function(){
+      v.onplaying = null; fails = 0;
+      v.classList.add("on"); vids[active].classList.remove("on");
+      var old = vids[active]; active = 1 - active;
+      setTimeout(function(){old.pause();}, 3500);
+      var p = document.getElementById("place");
+      p.textContent = scene.place;
+      var s = document.createElement("small"); s.textContent = res.credit; p.appendChild(s);
+      clearTimeout(timer); timer = setTimeout(next, SCENE_MINUTES * 60000);
+    };
+    v.onerror = retry;
+    v.src = res.src;
+    v.play().catch(function(){});
+    timer = setTimeout(retry, 30000); // skip a clip that never starts
+  }).catch(retry);
+}
+function retry(){
+  clearTimeout(timer); fails++;
+  if (fails > 5) document.getElementById("place").textContent = "Video unavailable";
+  timer = setTimeout(next, fails > 5 ? 300000 : 2000);
+}
+
+function tick(){
+  document.getElementById("clock").textContent =
+    new Date().toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit",timeZone:"America/Los_Angeles"});
+}
+
+var SKY = {0:"Clear",1:"Mostly clear",2:"Partly cloudy",3:"Cloudy",45:"Fog",48:"Freezing fog",
+  51:"Light drizzle",53:"Drizzle",55:"Heavy drizzle",56:"Freezing drizzle",57:"Freezing drizzle",
+  61:"Light rain",63:"Rain",65:"Heavy rain",66:"Freezing rain",67:"Freezing rain",
+  71:"Light snow",73:"Snow",75:"Heavy snow",77:"Snow grains",80:"Light showers",81:"Showers",
+  82:"Heavy showers",85:"Snow showers",86:"Heavy snow showers",95:"Thunderstorm",96:"Thunderstorm, hail",99:"Thunderstorm, hail"};
+var lastWeather = 0;
+function weather(){
+  fetch("https://api.open-meteo.com/v1/forecast?latitude="+LAT+"&longitude="+LON+
+    "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+    "&temperature_unit=fahrenheit&timezone=America%2FLos_Angeles&forecast_days=3")
+  .then(function(r){return r.json();}).then(function(j){
+    var d = j.daily, box = document.getElementById("weather"), out = "";
+    d.time.forEach(function(t,i){
+      var name = i ? new Date(t+"T12:00:00").toLocaleDateString("en-US",{weekday:"short"}) : "Today";
+      out += "<div>"+name+"<b>"+Math.round(d.temperature_2m_max[i])+"° / "+Math.round(d.temperature_2m_min[i])+"°</b>" +
+        (SKY[d.weather_code[i]]||"")+" · "+(d.precipitation_probability_max[i]||0)+"%</div>";
+    });
+    box.innerHTML = out + "<small style=\"align-self:flex-end;opacity:.6\">Open-Meteo.com</small>"; lastWeather = Date.now();
+  }).catch(function(){
+    if (Date.now() - lastWeather > 3*3600000) document.getElementById("weather").textContent = "Weather unavailable";
+  });
+}
+
+// Slow drift so no text sits on the same pixels.
+function drift(){
+  document.querySelectorAll(".box").forEach(function(el){
+    var x = (Math.random()-.5)*5, y = (Math.random()-.5)*6;
+    el.style.transform = "translate("+x+"vw,"+y+"vh)";
+  });
+}
+
+tick(); setInterval(tick, 1000);
+weather(); setInterval(weather, 30*60000);
+setTimeout(drift, 1000); setInterval(drift, 60000);
+next();
+</script>
+</body>
+</html>
