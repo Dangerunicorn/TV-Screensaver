@@ -6,7 +6,7 @@
 <title>Scenic Screensaver</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:Roboto,system-ui,sans-serif;cursor:none}
-  video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 2s}
+  video{position:fixed;top:0;left:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 2s}
   video.on{opacity:1}
   .box{position:fixed;text-shadow:0 2px 8px #000,0 0 2px #000;opacity:.88;will-change:transform}
   #clock{top:6vh;left:4vw;font-size:9vh;font-weight:300;white-space:nowrap;transition:opacity 2s}
@@ -14,6 +14,14 @@
   #weather div{max-width:14vw}
   #weather b{display:block;font-size:3.6vh;font-weight:400}
   #place{bottom:6vh;right:4vw;font-size:2.6vh;text-align:right;max-width:30vw}
+  #setup{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.82);display:none;text-align:center;font-size:3vh;line-height:1.5}
+  #setup.on{display:block}
+  #setup h1{font-size:6vh;font-weight:400;margin:20vh 0 1vh}
+  #setup p{margin:0 5vw}
+  #digits{margin:5vh 0 3vh}
+  #digits span{display:inline-block;width:9vh;font-size:9vh;line-height:12vh;margin:0 .8vh;border:.4vh solid #777;border-radius:1vh}
+  #digits span.at{border-color:#fff;background:#fff;color:#000}
+  #error{min-height:5vh;color:#ffd27a}
 </style>
 </head>
 <body>
@@ -21,9 +29,12 @@
 <div class="box" id="clock"></div>
 <div class="box" id="weather"></div>
 <div class="box" id="place"></div>
+<div id="setup"><h1>What's your ZIP code?</h1><p>This sets your weather forecast. It's saved on this device.</p>
+<div id="digits"><span></span><span></span><span></span><span></span><span></span></div>
+<p id="error"></p><p>Up and Down change the number. Left and Right move. OK saves.<br>Outside the US, leave it at 00000 and press OK to skip the weather.</p></div>
 <script>
 /* SETTINGS */
-var LAT = 39.54, LON = -119.75;   // Sparks, NV 89431
+// Your location is asked for on first use and is only saved on the device.
 var MAX_SECONDS = 60;             // longest any one scene stays up
 var CLOCK_MINUTES = 10;           // time for the clock to cross the screen
 var HOLIDAY_EVERY = 3;            // in the lead-up, every 3rd scene is a holiday one
@@ -459,9 +470,50 @@ setInterval(function(){
   if (cur && queued && wait.ready && finishing(cur)) swap();
 }, 250);
 
-/* Space bar: next scene */
+/* Location: asked once, then remembered. The screensaver itself (?dream=1) can't take button presses, so it never asks. */
+var home = null, setup = document.getElementById("setup"), code = [0,0,0,0,0], at = 0;
+try{home = JSON.parse(localStorage.getItem("home"));}catch(e){}
+function drawSetup(message){
+  [].forEach.call(document.querySelectorAll("#digits span"), function(s,i){s.textContent = code[i]; s.className = i === at ? "at" : "";});
+  document.getElementById("error").textContent = message || "";
+}
+function openSetup(){
+  if (home && home.zip) code = home.zip.split("").map(Number);
+  at = 0; drawSetup(); setup.className = "on";
+  if (!window.ZIPS && !document.getElementById("zips")){
+    var s = document.createElement("script"); s.id = "zips"; s.src = "zips.js"; document.body.appendChild(s);
+  }
+}
+function saveSetup(){
+  var zip = code.join(""), i, row;
+  if (zip === "00000") home = {zip:"", lat:null, lon:null};
+  else {
+    if (!window.ZIPS) return drawSetup("Still loading. Try again in a few seconds.");
+    i = ZIPS.indexOf("\n" + zip + "|");
+    if (i < 0) return drawSetup("That ZIP code isn't in the list. Check it, or try one nearby.");
+    row = ZIPS.slice(i + 1, ZIPS.indexOf("\n", i + 1)).split("|");
+    home = {zip:zip, lat:+row[1], lon:+row[2]};
+  }
+  try{localStorage.setItem("home", JSON.stringify(home));}catch(e){}
+  setup.className = ""; lastWeather = 0;
+  document.getElementById("weather").textContent = ""; weather();
+}
+function setupKey(k){
+  if (/^[0-9]$/.test(k)){code[at] = +k; at = Math.min(at + 1, 4);}
+  else if (k === "ArrowUp") code[at] = (code[at] + 1) % 10;
+  else if (k === "ArrowDown") code[at] = (code[at] + 9) % 10;
+  else if (k === "ArrowLeft") at = Math.max(at - 1, 0);
+  else if (k === "ArrowRight") at = Math.min(at + 1, 4);
+  else if (k === "Enter") return saveSetup();
+  else return;
+  drawSetup();
+}
+
+/* Buttons: OK, Right or Space for the next scene, Down to change the location */
 document.addEventListener("keydown", function(e){
-  if (e.code !== "Space" && e.key !== " ") return;
+  if (setup.className) {e.preventDefault(); return setupKey(e.key);}
+  if (e.key === "ArrowDown") {e.preventDefault(); return openSetup();}
+  if (e.code !== "Space" && e.key !== " " && e.key !== "Enter" && e.key !== "ArrowRight") return;
   e.preventDefault(); testing = true;
   if (e.repeat || !cur) return;
   if (queued && wait.ready) swap();
@@ -479,7 +531,7 @@ if (params.info){
 /* Clock: glides left to right, fades, starts again at a slightly different height */
 var clock = document.getElementById("clock"), crossStart = Date.now(), rowY = 0;
 function tick(){
-  clock.textContent = new Date().toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit",timeZone:"America/Los_Angeles"});
+  clock.textContent = new Date().toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"});
 }
 function glide(){
   var W = innerWidth, H = innerHeight, t = Date.now(), p = (t - crossStart) / (CLOCK_MINUTES*60000);
@@ -493,12 +545,16 @@ function glide(){
 }
 
 /* National Weather Service forecast */
-var lastWeather = 0;
+var lastWeather = 0, retry;
 function getJSON(u){return fetch(u).then(function(r){if(!r.ok) throw r.status; return r.json();});}
 function weather(){
-  getJSON("https://api.weather.gov/points/"+LAT+","+LON)
+  clearTimeout(retry);
+  if (!home || home.lat === null) return;
+  var asked = home;
+  getJSON("https://api.weather.gov/points/"+home.lat+","+home.lon)
   .then(function(j){return getJSON(j.properties.forecast);})
   .then(function(j){
+    if (asked !== home) return;
     var days = {}, order = [];
     j.properties.periods.forEach(function(p){
       var d = p.startTime.slice(0,10);
@@ -517,8 +573,9 @@ function weather(){
     });
     lastWeather = Date.now();
   }).catch(function(){
+    if (asked !== home) return;
     if (Date.now() - lastWeather > 3*3600000) document.getElementById("weather").textContent = "";
-    setTimeout(weather, 5*60000);
+    retry = setTimeout(weather, 5*60000);
   });
 }
 
@@ -526,6 +583,7 @@ tick(); setInterval(tick, 1000);
 glide(); setInterval(glide, 100);
 weather(); setInterval(weather, 30*60000);
 openStore().then(queue);
+if (!home && !params.dream) openSetup();
 </script>
 </body>
 </html>
