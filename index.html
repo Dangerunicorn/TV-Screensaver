@@ -5,103 +5,494 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scenic Screensaver</title>
 <style>
-  html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:Roboto,system-ui,sans-serif}
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:Roboto,system-ui,sans-serif;cursor:none}
   video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 2s}
   video.on{opacity:1}
-  .box{position:fixed;text-shadow:0 2px 8px #000,0 0 2px #000;transition:transform 55s linear;opacity:.85}
-  #clock{top:6vh;left:5vw;font-size:9vh;font-weight:300}
-  #weather{bottom:7vh;left:5vw;display:flex;gap:3vw;font-size:2.6vh}
+  .box{position:fixed;text-shadow:0 2px 8px #000,0 0 2px #000;opacity:.88;will-change:transform}
+  #clock{top:6vh;left:4vw;font-size:9vh;font-weight:300;white-space:nowrap;transition:opacity 2s}
+  #weather{bottom:6vh;left:4vw;display:flex;gap:2.5vw;font-size:2.6vh}
+  #weather div{max-width:14vw}
   #weather b{display:block;font-size:3.6vh;font-weight:400}
-  #place{bottom:7vh;right:5vw;font-size:2.6vh;text-align:right}
-  #weather div{max-width:17vw}
+  #place{bottom:6vh;right:4vw;font-size:2.6vh;text-align:right;max-width:30vw}
 </style>
 </head>
 <body>
 <video muted playsinline></video><video muted playsinline></video>
 <div class="box" id="clock"></div>
-<div class="box" id="weather">Loading weather…</div>
+<div class="box" id="weather"></div>
 <div class="box" id="place"></div>
 <script>
-// Real footage from Pexels (free license, no credit required).
-// place is left empty when the source doesn't say where it was filmed.
-var WINTER = [11,12,1,2,3], SUMMER = [4,5,6,7,8,9,10], P = "https://videos.pexels.com/video-files/";
+/* SETTINGS */
+var LAT = 39.54, LON = -119.75;   // Sparks, NV 89431
+var MAX_SECONDS = 60;             // longest any one scene stays up
+var CLOCK_MINUTES = 10;           // time for the clock to cross the screen
+var HOLIDAY_EVERY = 3;            // in the lead-up, every 3rd scene is a holiday one
+var DAILY_GB = 1;                 // new video to download per day; after that only saved clips play
+var SAVED_GB = 4;                 // most space saved clips may use on the device
+// Space bar jumps to the next scene (and ignores the daily limit until the page is reopened).
+// ?info=1 shows how much is saved and downloaded.
+// Add to the page address to try things: ?date=2027-10-31  or  ?q=4k (sharper, about double the data)
+
+/* SCENES: [video, seconds, size: 1 = 4K original, 2 = 4K original with a huge file, 0 = other, place, seasons]
+   seasons: w = Dec-Feb, s = Mar-May, u = Jun-Aug, f = Sep-Nov. Footage: Pixabay. */
 var SCENES = [
-  {src:P+"11145111/11145111-hd_2560_1440_30fps.mp4", place:"", months:WINTER},            // snowfall over a forest stream
-  {src:P+"29708703/12774957_2560_1440_60fps.mp4", place:"Rovaniemi, Finnish Lapland", months:WINTER},
-  {src:P+"6726932/6726932-uhd_2560_1440_30fps.mp4", place:"Idaho / Wyoming, USA", months:WINTER},
-  {src:P+"6603134/6603134-hd_1920_1080_25fps.mp4", place:"", months:WINTER},              // bonfire in the snow
-  {src:P+"36100374/15309448_2560_1440_30fps.mp4", place:"Drenthe, Netherlands", months:WINTER},
-  {src:P+"29708696/12774820_2560_1440_60fps.mp4", place:"Lapland", months:WINTER},
-  {src:P+"5174040/5174040-uhd_2560_1440_30fps.mp4", place:"", months:WINTER.concat(SUMMER)}, // rain on a mountain lake
-  {src:P+"29708695/12774833_2560_1440_60fps.mp4", place:"Lapland, Finland", months:WINTER},
-  {src:P+"4993759/4993759-uhd_2560_1440_30fps.mp4", place:"Dolomites, Italy", months:SUMMER},
-  {src:P+"8267210/8267210-hd_1920_1080_30fps.mp4", place:"", months:SUMMER},              // poppies and daisies
-  {src:P+"6394054/6394054-uhd_2732_1366_24fps.mp4", place:"Oregon, USA", months:SUMMER},
-  {src:P+"26825333/12014302_1920_1080_60fps.mp4", place:"Provence, France", months:SUMMER},
-  {src:P+"6573924/6573924-uhd_2560_1440_24fps.mp4", place:"", months:SUMMER}              // forest waterfall
+  ["2022/01/24/105578-669669272",20,1,"Lake Tahoe","wsf"],
+  ["2022/01/24/105570-669669260",19,1,"Emerald Bay, Lake Tahoe","ws"],
+  ["2022/01/24/105571-669669263",17,1,"Lake Tahoe","w"],
+  ["2020/05/26/40273-425325255",17,0,"Lake Tahoe","ws"],
+  ["2020/05/26/40274-425325259",25,0,"Lake Tahoe","suf"],
+  ["2023/11/29/191271-889684979",20,1,"Bridalveil Fall, Yosemite","wf"],
+  ["2018/09/24/18392-291585315",20,1,"Golden Gate Bridge, San Francisco","wuf"],
+  ["2023/07/18/171998-846472009",20,0,"San Francisco, California","s"],
+  ["2022/08/31/129736-745175084",42,0,"Pismo Beach, California","uf"],
+  ["2024/11/26/243325",16,1,"Pacific Coast, California","su"],
+  ["2024/07/05/219637",28,1,"Hollywood Hills, California","uf"],
+  ["2025/05/17/279823",18,1,"Ocean Beach, San Francisco","wsf"],
+  ["2019/11/20/29263-374392542",37,1,"Los Angeles, California","sf"],
+  ["2024/12/18/247490",79,1,"San Diego, California","su"],
+  ["2025/07/30/294296",79,1,"Carlsbad State Beach, California","suf"],
+  ["2025/07/30/294297",78,1,"Carlsbad State Beach, California","wu"],
+  ["2025/05/14/279106",16,1,"Twin Peaks, San Francisco","su"],
+  ["2019/12/11/30084-379047767",58,1,"Golden Gate Bridge, San Francisco","wsuf"],
+  ["2021/08/29/86847-594991176",72,1,"Death Valley, California","wsf"],
+  ["2024/03/23/205341-926737173",19,1,"California","uf"],
+  ["2025/07/28/294043",16,1,"California Coast","uf"],
+  ["2025/06/01/282940",20,1,"California Redwoods","su"],
+  ["2025/06/01/282939",16,1,"California Redwoods","su"],
+  ["2021/05/09/73647-549527812",20,1,"Golden Gate Bridge, San Francisco","s"],
+  ["2017/01/18/7407-200092400",35,0,"Las Vegas, Nevada","wf"],
+  ["2024/03/28/205875",22,1,"Las Vegas, Nevada","wuf"],
+  ["2019/04/28/23105-333074633",60,0,"Lake Mead, Nevada","wsf"],
+  ["2017/01/18/7405-200092391",33,0,"Las Vegas, Nevada","ws"],
+  ["2023/08/01/174096-850771143",15,0,"Hoover Dam, Nevada","suf"],
+  ["2018/08/26/17962-287000048",58,0,"Golden Gate Bridge, San Francisco","wsf"],
+  ["2018/08/26/17960-287000045",50,0,"San Francisco, California","su"],
+  ["2022/05/22/117789-713036149",18,0,"Golden Gate Bridge, San Francisco","su"],
+  ["2023/01/06/145574-787059322",17,1,"San Pablo, California","wsf"],
+  ["2022/08/10/127474-738466714",33,1,"Venice Beach, California","wuf"],
+  ["2024/05/07/210979",33,0,"Lake Mead, Nevada","suf"],
+  ["2022/09/14/131258-749647533",21,0,"Alcatraz Island, San Francisco","su"],
+  ["2019/12/10/30067-378748152",20,0,"Los Angeles, California","wu"],
+  ["2024/12/02/244457",18,1,"Chinatown, San Francisco","ws"],
+  ["2022/12/24/144052-784169678",27,0,"Nevada","wf"],
+  ["2021/10/09/91469-630895255",26,1,"Nevada","wsf"],
+  ["2026/11/12/388543",18,1,"Las Vegas, Nevada","wuf"],
+  ["2023/10/05/183648-871642921",17,1,"Los Angeles, California","wf"],
+  ["2022/08/29/129599-744688823",27,0,"Huntington Beach, California","uf"],
+  ["2025/06/25/287694",76,0,"Huntington Beach, California","su"],
+  ["2020/01/09/31093-384511741",17,0,"Long Beach, California","su"],
+  ["2020/01/09/31091-384511729",21,0,"Long Beach, California","wu"],
+  ["2022/01/10/103961-664525596",31,1,"Pacific Coast, California","wu"],
+  ["2023/10/12/184735-873923036",29,1,"California","uf"],
+  ["2019/01/27/20977-314099043",25,0,"California Coast","wf"],
+  ["2019/01/27/20973-314099095",52,0,"California Coast","wsf"],
+  ["2025/11/29/318817",45,1,"Pescadero, California","wf"],
+  ["2026/06/26/360765",60,0,"California","su"],
+  ["2020/03/18/33890-399148500",28,0,"Los Angeles, California","wf"],
+  ["2020/03/11/33557-397128478",20,0,"Los Angeles, California","f"],
+  ["2020/03/18/33862-398473549",31,0,"Los Angeles, California","sf"],
+  ["2020/03/07/33340-396631658",16,0,"California","wf"],
+  ["2019/11/20/29298-374760976",59,1,"Los Angeles, California","suf"],
+  ["2022/09/21/132071-752333859",34,1,"San Jose, California","uf"],
+  ["2022/07/07/123463-727993908",15,1,"Palm Springs, California","su"],
+  ["2025/10/14/309730",17,1,"Daly City, California","wf"],
+  ["2019/11/07/28838-372045692",37,1,"Oregon Coast","wu"],
+  ["2025/06/01/282942",33,1,"Heceta Head Lighthouse, Oregon","wf"],
+  ["2019/10/24/28262-368753907",56,1,"Oregon Coast","wf"],
+  ["2020/07/30/46023-447087776",49,1,"Oregon","f"],
+  ["2019/12/03/29790-377520715",16,1,"Portland, Oregon","wf"],
+  ["2023/04/20/159720-819368981",16,0,"McKenzie River, Oregon","su"],
+  ["2020/08/25/48201-453650783",30,1,"Oregon Coast","wu"],
+  ["2020/08/25/48203-453650788",19,1,"Oregon Coast","wu"],
+  ["2023/10/16/185292-875009653",30,0,"Oregon Coast","uf"],
+  ["2019/10/24/28268-368753924",25,1,"Oregon Coast","wf"],
+  ["2019/11/07/28834-372045702",33,1,"Oregon Coast","wu"],
+  ["2025/06/03/283535",32,1,"Secret Beach, Oregon","suf"],
+  ["2020/07/30/46017-447087755",25,1,"Cape Meares, Oregon","suf"],
+  ["2020/07/22/45309-442657807",29,1,"Cape Meares, Oregon","sf"],
+  ["2019/11/07/28842-372045684",20,1,"Haystack Rock, Oregon","wuf"],
+  ["2023/10/16/185310-875009714",57,0,"Oregon Coast","uf"],
+  ["2026/11/07/387604",16,0,"Oregon","su"],
+  ["2023/05/17/163524-827834286",28,1,"Cannon Beach, Oregon","su"],
+  ["2026/07/23/365681",24,0,"Cannon Beach, Oregon","suf"],
+  ["2023/07/22/172840-847869871",46,0,"Oregon Coast","wf"],
+  ["2020/07/30/46018-447087757",56,1,"Oregon Coast","sf"],
+  ["2020/08/25/48198-453650739",43,1,"Oregon Coast","wsf"],
+  ["2024/11/26/243469",33,2,"Cape Arago, Oregon","wsf"],
+  ["2024/03/16/204422-924209376",36,1,"Ecola State Park, Oregon","su"],
+  ["2020/07/30/46022-447087775",34,1,"Oregon","f"],
+  ["2026/07/18/364783",15,1,"Columbia River Gorge, Washington","su"],
+  ["2023/08/20/176991-856259248",15,0,"Seattle, Washington","wuf"],
+  ["2023/12/04/191985-891324228",31,1,"Rocky Mountains, Colorado","su"],
+  ["2018/02/16/14343-256171802",20,1,"Colorado","su"],
+  ["2022/08/28/129454-744385457",60,0,"Castlewood Canyon, Colorado","su"],
+  ["2022/08/22/128795-742081673",63,0,"Steamboat Springs, Colorado","u"],
+  ["2017/01/15/7363-199632613",21,0,"Colorado River","u"],
+  ["2015/08/12/380-136121362",20,0,"Grand Canyon, Arizona","wf"],
+  ["2015/08/12/381-136121548",20,0,"Grand Canyon, Arizona","wf"],
+  ["2021/01/25/62808-505506768",20,0,"Grand Canyon, Arizona","wf"],
+  ["2021/01/15/62036-502737442",30,1,"Grand Canyon, Arizona","sf"],
+  ["2021/01/25/62809-505506773",30,0,"Marble Canyon, Arizona","suf"],
+  ["2025/04/28/275445",72,0,"Kolob Canyons, Zion National Park","sf"],
+  ["2025/04/28/275450",28,0,"Zion National Park, Utah","su"],
+  ["2025/04/28/275440",72,0,"Kolob Canyons, Zion National Park","sf"],
+  ["2025/04/28/275457",15,0,"Virgin River, Zion National Park","s"],
+  ["2025/04/28/275437",25,0,"Kolob Canyons, Zion National Park","sf"],
+  ["2025/04/28/275435",17,0,"Kolob Canyons, Zion National Park","wsf"],
+  ["2020/09/15/50032-459915466",15,0,"Zion National Park, Utah","su"],
+  ["2025/01/13/252460",19,1,"Utah","w"],
+  ["2022/11/25/140470-775192202",21,1,"Bonneville Salt Flats, Utah","wuf"],
+  ["2025/07/08/290187",41,0,"Yellowstone, Wyoming","su"],
+  ["2024/08/24/228115",18,0,"Yellowstone, Wyoming","suf"],
+  ["2025/06/04/283718",60,0,"Gibbon Falls, Yellowstone","su"],
+  ["2015/11/28/1424-147170134",60,0,"Grand Teton, Wyoming","s"],
+  ["2025/06/08/284445",26,1,"Smith Rock State Park, Oregon","suf"],
+  ["2024/05/06/210965",30,0,"Pack River, Idaho","u"],
+  ["2024/03/16/204399-924209320",41,0,"Falls Park, North Idaho","s"],
+  ["2021/02/22/65934-516532058",21,0,"Arizona","sf"],
+  ["2024/09/21/232518",19,1,"Sonoran Desert, Arizona","suf"],
+  ["2026/06/28/361075",18,0,"White Mountains, Arizona","u"],
+  ["2026/06/28/361072",29,0,"White Mountains, Arizona","u"],
+  ["2026/08/15/370715",25,0,"White Mountains, Arizona","u"],
+  ["2026/08/13/370236",19,1,"White Mountains, Arizona","u"],
+  ["2026/07/29/367284",24,0,"White Mountains, Arizona","u"],
+  ["2026/06/28/361077",16,0,"White Mountains, Arizona","su"],
+  ["2024/07/20/222167",25,0,"Sedona, Arizona","suf"],
+  ["2024/07/20/222168",23,0,"Courthouse Butte, Arizona","wf"],
+  ["2024/07/20/222163",25,0,"Sedona, Arizona","wsf"],
+  ["2024/09/11/230838",30,0,"Sedona, Arizona","suf"],
+  ["2026/09/07/374776",16,0,"Kaibab Lake, Arizona","f"],
+  ["2023/06/09/166524-834930454",15,1,"Glen Canyon Dam, Arizona","uf"],
+  ["2024/09/21/232517",21,1,"Roosevelt Dam, Arizona","sf"],
+  ["2023/08/18/176665-856646623",23,1,"Arizona","sf"],
+  ["2022/12/20/143672-784129650",60,1,"Whistler, British Columbia","w"],
+  ["2022/12/20/143674-784129656",60,1,"Whistler, British Columbia","w"],
+  ["2017/03/09/8261-207598628",15,0,"Okanagan Lake, British Columbia","w"],
+  ["2017/03/05/8186-207209220",60,1,"Okanagan, British Columbia","w"],
+  ["2018/05/22/16380-271607356",39,0,"Cowichan, Vancouver Island","wf"],
+  ["2022/06/03/119155-716960502",17,0,"Victoria, British Columbia","wf"],
+  ["2020/06/29/43399-436041643",20,1,"British Columbia","su"],
+  ["2024/06/12/216479",20,0,"Victoria, British Columbia","sf"],
+  ["2025/07/22/292827",20,0,"Moraine Lake, Banff","u"],
+  ["2025/07/22/292844",20,0,"Peyto Lake, Banff","u"],
+  ["2021/12/10/100235-655565020",34,0,"Alaska","f"],
+  ["2019/03/14/21999-324461655",17,1,"Kodiak, Alaska","wf"],
+  ["2021/12/10/100240-655565032",37,0,"Alaska","wf"],
+  ["2021/12/10/100233-655580613",24,0,"Alaska","w"],
+  ["2021/12/10/100242-655565040",27,0,"Alaska","uf"],
+  ["2025/11/04/313940",24,1,"Alaska","wu"],
+  ["2016/06/01/3344-169076045",22,0,"Alaska","w"],
+  ["2021/12/10/100238-655565030",28,0,"Alaska","uf"],
+  ["2021/12/10/100237-655565029",17,0,"Alaska","uf"],
+  ["2024/11/05/239952",16,0,"Colorado","wf"],
+  ["2017/12/17/13441-247710869",27,1,"Sissach, Switzerland","w"],
+  ["2024/10/06/234930",17,1,"Mount Fuji, Japan","w"],
+  ["2018/03/21/15138-261402905",21,1,"Dolomites, Italy","w"],
+  ["2019/07/24/25477-350507890",19,0,"Vosges, France","w"],
+  ["2026/02/10/333819",21,1,"Drenthe, Netherlands","w"],
+  ["2024/05/05/210745",18,1,"Austrian Alps","w"],
+  ["2026/01/25/330323",23,1,"Japan","w"],
+  ["2021/10/10/91545-635675488",40,1,"The Alps","w"],
+  ["2026/01/02/325636",15,1,"Swiss Alps","w"],
+  ["2019/04/20/22924-331768755",32,1,"Dolomites, Italy","w"],
+  ["2024/02/09/199956-911694856",24,0,"Himalayas, India","w"],
+  ["2024/02/09/199958-911694865",24,0,"Himalayas","w"],
+  ["2023/12/07/192357-892475199",36,1,"Staffordshire, England","w"],
+  ["2025/10/22/311442",50,1,"Gletsch, Switzerland","f"],
+  ["2019/11/04/28690-371200522",20,1,"Switzerland","f"],
+  ["2019/11/11/28975-372617944",27,1,"Ifenthal, Switzerland","f"],
+  ["2025/10/31/313145",28,1,"Switzerland","f"],
+  ["2023/10/21/185908-876770122",17,1,"Almsee, Austria","f"],
+  ["2017/03/01/8042-206222753",27,0,"Elbe Sandstone Mountains, Germany","f"],
+  ["2025/04/26/274857",15,1,"Petten, Netherlands","s"],
+  ["2023/04/18/159558-819358797",22,1,"Alkmaar, Netherlands","s"],
+  ["2023/04/18/159571-819368893",18,1,"Alkmaar, Netherlands","s"],
+  ["2022/04/24/114984-702647073",24,1,"Egmond, Netherlands","s"],
+  ["2022/04/13/113836-699653851",19,1,"Alkmaar, Netherlands","s"],
+  ["2025/03/02/262051",30,0,"Lake Tahoe","w"]
 ];
-var LAT = 39.54, LON = -119.75; // Sparks, NV 89431
-var SCENE_SECONDS = 60;         // roughly how long to stay on one scene
-var FADE = 2;
+var HOLIDAYS = {
+  halloween: [
+    ["2020/10/31/53930-475905169",45,1,""],
+    ["2020/11/05/54328-476721235",30,0,""],
+    ["2021/10/03/90731-626984956",60,0,""],
+    ["2020/10/25/53323-473807566",19,0,""],
+    ["2020/10/01/51312-464052026",25,0,""],
+    ["2026/10/20/383690",15,1,""],
+    ["2026/10/12/382238",15,0,""],
+    ["2016/11/02/6228-189939895",36,0,""],
+    ["2022/08/28/129345-744385308",20,0,""],
+    ["2020/10/08/51757-466305570",20,1,""]
+  ],
+  thanksgiving: [
+    ["2026/09/11/375772",20,1,""],
+    ["2019/12/17/30280-380713806",18,1,""],
+    ["2018/11/26/19574-303404021",55,0,""],
+    ["2025/09/01/301141",15,1,""],
+    ["2026/06/14/358428",27,1,""],
+    ["2026/10/01/380225",29,0,""],
+    ["2022/11/11/138536-769988077",25,1,""],
+    ["2023/11/05/188021-881528788",66,0,""],
+    ["2020/11/30/57846-486852654",42,1,""],
+    ["2025/04/09/271149",39,1,""]
+  ],
+  christmas: [
+    ["2018/12/18/20133-307164037",57,0,""],
+    ["2017/03/03/8123-207209001",16,0,"Dresden, Germany"],
+    ["2022/12/26/144292-784384568",16,0,""],
+    ["2019/11/10/28919-372617860",41,0,""],
+    ["2020/12/17/59526-493557968",35,1,""],
+    ["2022/11/08/138200-768820212",22,1,""],
+    ["2021/12/11/100315-657132696",16,1,""],
+    ["2019/01/30/21061-315136939",31,0,""],
+    ["2023/11/24/190512-888112839",20,1,""],
+    ["2023/11/20/189875-886572808",22,1,""]
+  ],
+  valentine: [
+    ["2020/11/29/57763-486767288",40,0,""],
+    ["2022/12/06/141878-778569727",35,0,""],
+    ["2023/01/09/145871-787718675",66,0,""],
+    ["2021/12/14/100578-658819745",15,0,""],
+    ["2023/05/08/162122-824931956",43,0,""],
+    ["2022/06/11/119964-719443868",21,1,""],
+    ["2019/02/14/21371-317182824",62,0,""],
+    ["2023/04/09/158104-816068522",16,1,""],
+    ["2024/02/13/200478-917314629",21,1,""],
+    ["2021/01/30/63544-507811671",60,1,""]
+  ],
+  easter: [
+    ["2022/04/10/113499-698386138",33,1,""],
+    ["2021/03/06/67100-521253236",29,0,""],
+    ["2020/04/19/36571-411342324",32,0,""],
+    ["2022/04/07/113228-697585556",30,0,""],
+    ["2022/03/19/111284-690770692",30,1,""],
+    ["2020/08/19/47623-451623962",37,1,""],
+    ["2016/05/02/2957-165012496",17,0,""],
+    ["2022/08/11/127505-738829483",16,1,""],
+    ["2023/05/05/161813-824281932",31,1,""],
+    ["2019/04/17/22840-330970635",25,0,""]
+  ],
+  july4: [
+    ["2023/10/26/186520-878145216",41,1,""],
+    ["2024/07/16/221548",20,1,""],
+    ["2025/04/18/272769",28,1,""],
+    ["2023/05/10/162530-825694678",31,0,""],
+    ["2016/06/07/3415-169825730",17,0,""],
+    ["2016/07/09/3755-174173838",18,0,""],
+    ["2015/08/24/553-137120228",21,0,""],
+    ["2015/08/24/554-137120243",30,0,""],
+    ["2015/11/18/1346-146176436",17,0,""],
+    ["2016/09/14/5269-182817482",133,0,""]
+  ],
+  newyear: [
+    ["2022/10/06/133793-758182452",19,1,""],
+    ["2026/01/08/326677",16,1,""],
+    ["2022/10/08/134019-758543920",24,0,""],
+    ["2020/08/12/46950-450094784",34,1,"Dubai"],
+    ["2023/08/11/175579-853849692",28,1,""],
+    ["2022/10/08/134018-758543917",16,1,""],
+    ["2022/10/08/134014-758543903",21,1,""],
+    ["2017/01/07/7122-198553526",57,0,""],
+    ["2024/08/09/225661",37,1,""],
+    ["2020/02/25/32826-394513840",46,1,""]
+  ]
+};
 
-var vids = document.querySelectorAll("video"), cur = null, wait = vids[0];
-var index = -1, sceneStart = 0, queued = null, retryTimer, fails = 0;
+var params = {};
+location.search.slice(1).split("&").forEach(function(p){var a = p.split("="); params[a[0]] = decodeURIComponent(a[1] || "");});
+function now(){return params.date ? new Date(params.date + "T12:00:00") : new Date();}
 
-function nextScene(){
-  var month = new Date().getMonth() + 1;
-  var pool = SCENES.filter(function(s){return s.months.indexOf(month) > -1;});
-  index = index < 0 ? Math.floor(Math.random() * pool.length) : (index + 1) % pool.length;
-  return pool[index];
+function easter(y){
+  var a=y%19,b=Math.floor(y/100),c=y%100,d=b>>2,e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),
+      h=(19*a+b-d-g+15)%30,i=c>>2,k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),
+      n=h+l-7*m+114;
+  return new Date(y, Math.floor(n/31)-1, n%31+1);
 }
-// Load the coming clip in the hidden player so the dissolve is smooth.
-function queue(scene){
-  clearTimeout(retryTimer);
-  queued = scene;
-  wait.src = scene.src; wait.load();
-  retryTimer = setTimeout(skip, 45000);
+// Which holidays are on: {today: name or null, near: [names]}
+function holidays(){
+  var t = now(), y = t.getFullYear(), day = new Date(y, t.getMonth(), t.getDate());
+  var nov1 = new Date(y,10,1).getDay();
+  var list = [["newyear",new Date(y,0,1)],["newyear",new Date(y+1,0,1)],["valentine",new Date(y,1,14)],["easter",easter(y)],
+    ["july4",new Date(y,6,4)],["halloween",new Date(y,9,31)],["thanksgiving",new Date(y,10,1+(11-nov1)%7+21)],["christmas",new Date(y,11,25)]];
+  var out = {today:null, near:[]};
+  list.forEach(function(h){
+    var left = Math.round((h[1]-day)/864e5);
+    if (left === 0) out.today = h[0];
+    else if (left > 0 && left <= 7 && h[0] !== "christmas") out.near.push(h[0]);
+  });
+  if (t.getMonth() === 11) out.near.push("christmas");
+  return out;
+}
+
+/* Shuffled play order, remembered between screensaver starts so nothing repeats until all have played */
+var memory = {};
+try{memory = JSON.parse(localStorage.getItem("played") || "{}");}catch(e){}
+function draw(name, pool){
+  var played = memory[name] || [];
+  // Out of daily downloads, or just starting: use saved clips if there are any
+  var kept = pool.filter(function(s){return saved[address(s)];});
+  if (kept.length > 4 && (!cur || limited()) && !testing){
+    var unseen = kept.filter(function(s){return played.indexOf(s[0]) < 0;});
+    if (!unseen.length) unseen = kept.sort(function(a,b){return played.indexOf(a[0])-played.indexOf(b[0]);}).slice(0, Math.ceil(kept.length/3));
+    return note(name, played, unseen);
+  }
+  var fresh = pool.filter(function(s){return played.indexOf(s[0]) < 0;});
+  if (!fresh.length){
+    played = played.slice(-1);
+    fresh = pool.filter(function(s){return played.indexOf(s[0]) < 0;});
+  }
+  return note(name, played, fresh);
+}
+function note(name, played, choices){
+  var pick = choices[Math.floor(Math.random()*choices.length)];
+  played = played.filter(function(p){return p !== pick[0];});
+  played.push(pick[0]); memory[name] = played;
+  try{localStorage.setItem("played", JSON.stringify(memory));}catch(e){}
+  return pick;
+}
+var count = 0;
+function nextScene(){
+  var h = holidays();
+  if (h.today) return draw(h.today, HOLIDAYS[h.today]);
+  count++;
+  if (h.near.length && count % HOLIDAY_EVERY === 0){
+    var n = h.near[(count / HOLIDAY_EVERY) % h.near.length];
+    return draw(n, HOLIDAYS[n]);
+  }
+  var season = "wwsssuuufffw"[now().getMonth()];
+  return draw(season, SCENES.filter(function(s){return s[4].indexOf(season) > -1;}));
+}
+function address(s){
+  return "https://cdn.pixabay.com/video/" + s[0] + (params.q === "4k" || !s[2] ? "_large" : s[2] === 2 ? "_small" : "_medium") + ".mp4";
+}
+
+/* Saved clips: each video downloads once, then plays from the device */
+var saved = {}, store = null, testing = false, usage = {day:"", bytes:0};
+try{usage = JSON.parse(localStorage.getItem("usage")) || usage;}catch(e){}
+function today(){return new Date().toDateString();}
+function limited(){return usage.day === today() && usage.bytes >= DAILY_GB*1e9;}
+function countBytes(n){
+  if (usage.day !== today()) usage = {day:today(), bytes:0};
+  usage.bytes += n;
+  try{localStorage.setItem("usage", JSON.stringify(usage));}catch(e){}
+}
+function openStore(){
+  if (!window.caches) return Promise.resolve();
+  return caches.open("scenes").then(function(c){
+    return c.keys().then(function(keys){
+      store = c;
+      return Promise.all(keys.map(function(k){
+        return c.match(k).then(function(r){saved[k.url] = +r.headers.get("x-size") || 3e7;});
+      }));
+    });
+  }).catch(function(){store = null;});
+}
+function savedBytes(){return Object.keys(saved).reduce(function(n,k){return n + saved[k];}, 0);}
+function inUse(){ // everything this season or a current holiday could show
+  var season = "wwsssuuufffw"[now().getMonth()], h = holidays(), u = {};
+  SCENES.forEach(function(s){if (s[4].indexOf(season) > -1) u[address(s)] = 1;});
+  h.near.concat(h.today || []).forEach(function(n){HOLIDAYS[n].forEach(function(s){u[address(s)] = 1;});});
+  return u;
+}
+function keep(url, blob){
+  if (!store) return;
+  var u = inUse(), old = Object.keys(saved).filter(function(k){return !u[k];}), jobs = [], size = savedBytes();
+  while (size + blob.size > SAVED_GB*1e9 && old.length){
+    var k = old.shift(); size -= saved[k]; delete saved[k]; jobs.push(store.delete(k));
+  }
+  if (size + blob.size > SAVED_GB*1e9) return;
+  Promise.all(jobs).then(function(){
+    return store.put(url, new Response(blob, {headers:{"content-type":"video/mp4","x-size":String(blob.size)}}));
+  }).then(function(){saved[url] = blob.size;}).catch(function(){}); // device full: just carry on
+}
+function getClip(url){ // resolves to an address the player can use
+  if (saved[url]) return store.match(url).then(function(r){return r.blob();}).then(URL.createObjectURL)
+    .catch(function(){delete saved[url]; return url;});
+  if (!store) return Promise.resolve(url);
+  return fetch(url).then(function(r){if (!r.ok) throw r.status; return r.blob();}).then(function(b){
+    countBytes(b.size); keep(url, b);
+    return URL.createObjectURL(b);
+  });
+}
+
+/* Two players take turns: one shows, the other loads the next scene */
+var FADE = 2, vids = document.querySelectorAll("video"), cur = null, wait = vids[0], queued = null, loadTimer, fails = 0, jump = false;
+function queue(){
+  clearTimeout(loadTimer);
+  var scene = queued = nextScene(), v = wait; v.ready = false;
+  if (v.src.indexOf("blob:") === 0) URL.revokeObjectURL(v.src);
+  getClip(address(scene)).then(function(src){
+    if (queued !== scene || v !== wait) return URL.revokeObjectURL(src);
+    v.src = src; v.load();
+  }).catch(function(){if (queued === scene) skip();});
+  loadTimer = setTimeout(skip, 60000);
 }
 function skip(){
-  clearTimeout(retryTimer); fails++;
-  if (!cur && fails > 5) document.getElementById("place").textContent = "Video unavailable";
-  retryTimer = setTimeout(function(){queue(nextScene());}, fails > 5 ? 300000 : 2000);
+  clearTimeout(loadTimer); queued = null; fails++;
+  loadTimer = setTimeout(queue, fails > 5 ? 60000 : 1500);
 }
 function swap(){
-  var v = wait, old = cur, scene = queued;
-  queued = null;
-  v.currentTime = 0;
+  var v = wait, old = cur; jump = false;
+  v.scene = queued; queued = null;
   v.play().catch(function(){});
   v.classList.add("on");
   if (old) old.classList.remove("on");
   cur = v; wait = v === vids[0] ? vids[1] : vids[0];
-  if (cur.scene !== scene || !old || old.scene !== scene) sceneStart = Date.now();
-  cur.scene = scene;
-  document.getElementById("place").textContent = scene.place;
-  setTimeout(function(){
-    if (old) old.pause();
-    var left = SCENE_SECONDS * 1000 - (Date.now() - sceneStart);
-    queue(left > cur.duration * 500 ? scene : nextScene());
-  }, FADE * 1000 + 300);
+  document.getElementById("place").textContent = v.scene[3];
+  setTimeout(function(){if (old) old.pause(); queue();}, FADE*1000 + 300);
+}
+function finishing(v){
+  // Some clips report a short length until fully loaded, so trust the stored length too.
+  var len = Math.max(v.scene[1], v.duration || 0);
+  return v.ended || v.currentTime > Math.min(len, MAX_SECONDS) - FADE - .4;
 }
 vids.forEach(function(v){
-  v.loop = true; v.preload = "auto"; // loop is the fallback if the next clip is slow to load
+  v.preload = "auto";
   v.oncanplay = function(){
     if (v !== wait || !queued) return;
-    clearTimeout(retryTimer); fails = 0; v.ready = true;
-    if (!cur) swap();
+    clearTimeout(loadTimer); fails = 0; v.ready = true;
+    if (!cur || jump) swap();
   };
-  v.onloadstart = function(){v.ready = false;};
-  v.onerror = function(){if (v === wait) skip();};
-  v.ontimeupdate = function(){
-    if (v === cur && queued && wait.ready && v.duration - v.currentTime < FADE + .4) swap();
-  };
+  v.onerror = function(){if (v === wait && queued) skip();};
 });
+setInterval(function(){
+  if (cur && queued && wait.ready && finishing(cur)) swap();
+}, 250);
 
-function tick(){
-  document.getElementById("clock").textContent =
-    new Date().toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit",timeZone:"America/Los_Angeles"});
+/* Space bar: next scene */
+document.addEventListener("keydown", function(e){
+  if (e.code !== "Space" && e.key !== " ") return;
+  e.preventDefault(); testing = true;
+  if (e.repeat || !cur) return;
+  if (queued && wait.ready) swap();
+  else {jump = true; document.getElementById("place").textContent = "Loading next scene…";}
+});
+if (params.info){
+  var info = document.createElement("div"); info.className = "box";
+  info.style.cssText = "top:2vh;right:2vw;font-size:2vh"; document.body.appendChild(info);
+  setInterval(function(){
+    info.textContent = store ? Object.keys(saved).length + " clips saved (" + (savedBytes()/1e9).toFixed(2) + " GB), " +
+      ((usage.day === today() ? usage.bytes : 0)/1e9).toFixed(2) + " GB downloaded today" : "This device can't save clips";
+  }, 1000);
 }
 
-// National Weather Service forecast (US government, public domain).
+/* Clock: glides left to right, fades, starts again at a slightly different height */
+var clock = document.getElementById("clock"), crossStart = Date.now(), rowY = 0;
+function tick(){
+  clock.textContent = new Date().toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit",timeZone:"America/Los_Angeles"});
+}
+function glide(){
+  var W = innerWidth, H = innerHeight, t = Date.now(), p = (t - crossStart) / (CLOCK_MINUTES*60000);
+  if (p >= 1){crossStart = t; p = 0; rowY = Math.random()*.05*H;}
+  clock.style.opacity = p > .992 || p < .001 ? 0 : .88;
+  clock.style.transform = "translate(" + p*(W*.92 - clock.offsetWidth) + "px," + rowY + "px)";
+  // Weather and place wander slowly along the bottom without meeting
+  var a = t/1000/60*2*Math.PI/9;
+  document.getElementById("weather").style.transform = "translate(" + (1-Math.cos(a))*.05*W + "px," + Math.sin(a*1.7)*.02*H + "px)";
+  document.getElementById("place").style.transform = "translate(" + -(1-Math.cos(a*.8))*.04*W + "px," + Math.sin(a*1.3)*.02*H + "px)";
+}
+
+/* National Weather Service forecast */
 var lastWeather = 0;
 function getJSON(u){return fetch(u).then(function(r){if(!r.ok) throw r.status; return r.json();});}
 function weather(){
@@ -126,23 +517,15 @@ function weather(){
     });
     lastWeather = Date.now();
   }).catch(function(){
-    if (Date.now() - lastWeather > 3*3600000) document.getElementById("weather").textContent = "Weather unavailable";
+    if (Date.now() - lastWeather > 3*3600000) document.getElementById("weather").textContent = "";
     setTimeout(weather, 5*60000);
   });
 }
 
-// Slow drift so no text sits on the same pixels.
-function drift(){
-  document.querySelectorAll(".box").forEach(function(el){
-    var x = (Math.random()-.5)*5, y = (Math.random()-.5)*6;
-    el.style.transform = "translate("+x+"vw,"+y+"vh)";
-  });
-}
-
 tick(); setInterval(tick, 1000);
+glide(); setInterval(glide, 100);
 weather(); setInterval(weather, 30*60000);
-setTimeout(drift, 1000); setInterval(drift, 60000);
-queue(nextScene());
+openStore().then(queue);
 </script>
 </body>
 </html>
